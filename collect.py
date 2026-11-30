@@ -51,7 +51,7 @@ def nav(c):
   for x in a:out[x['FSRQ']]={'nav':float(x['DWJZ'])if x.get('DWJZ')else None,'event':x.get('FHSP')or x.get('FHFCZ')or ''}
   if len(out)>=int(j.get('TotalCount')or len(out)):break
   page+=1
-  if page>10:raise ValueError('NAV pagination limit')
+  if page>60:raise ValueError('NAV pagination limit')
  if not out:raise ValueError('empty NAV history '+c)
  return out
 def index_history():
@@ -116,6 +116,9 @@ def main():
  complete=[dt for dt in dates if sum(x['date']==dt and x['shares']is not None for x in rows)==len(BASKET)]
  payload={'title':'宽基ETF份额监控','generated':datetime.now(TZ).isoformat(),'requestedEnd':END,'dates':dates,'commonDate':complete[-1]if complete else None,'latestDate':dates[-1],'yearBase':yd,'basket':[{'code':c,'name':n,'group':g}for c,n,g in BASKET],'rows':rows,'errors':ERRORS,'sources':[{'name':'上交所ETF基金规模（万份转亿份）','url':'https://query.sse.com.cn/commonQuery.do','parameters':'sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L; STAT_DATE=统计日期'},{'name':'深交所基金规模（万份转亿份）','url':'https://www.szse.cn/api/report/ShowReport/data','parameters':'CATALOGID=scsj_fund_jjgm; jjlb=ETF; txtDm=基金代码; txtStart/txtEnd=日期; PAGENO=分页'},{'name':'天天基金历史单位净值','url':'https://api.fund.eastmoney.com/f10/lsjz','parameters':'fundCode; FSRQ=净值日期; DWJZ=单位净值; 按TotalCount分页'}]}
  payload['indices']=index_history();payload['uiVersion']='mobile-v2'
+ nav_complete=[dt for dt in dates if sum(x['date']==dt and x['shares']is not None and x['nav']is not None for x in rows)==len(BASKET)]
+ payload['completeNAVDate']=nav_complete[-1]if nav_complete else None
+ if not payload['completeNAVDate']:raise ValueError('No complete NAV date; retain old dashboard')
  payload['sources'].append({'name':'腾讯指数历史日线','url':'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get','parameters':'日线收盘；仅叠加展示，不用于推断国家队成本'})
  assert len({(x['code'],x['date'])for x in rows})==len(rows)
  if not any(x['shares']is not None for x in rows):raise ValueError('no valid data; old dashboard retained')

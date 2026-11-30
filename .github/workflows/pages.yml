@@ -51,6 +51,7 @@ jobs:
           assert len(d['basket'])==14
           assert d['commonDate']
           assert d.get('uiVersion')=='mobile-v2'
+          assert d.get('completeNAVDate'), 'No complete NAV snapshot'
           assert len(d.get('indices',{}))==8, 'Index overlay incomplete'
           assert sum(x['date']==d['commonDate'] and x['shares'] is not None for x in d['rows'])==14
           now=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date()
