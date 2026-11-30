@@ -4,7 +4,8 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    - cron: '30 9,12 * * 1-5'
+    - cron: '37 9,12 * * 1-5'
+    - cron: '17 0 * * 2-6'
 permissions:
   contents: read
   actions: read
@@ -49,6 +50,8 @@ jobs:
           d=json.loads(Path('site/data.json').read_text())
           assert len(d['basket'])==14
           assert d['commonDate']
+          assert d.get('uiVersion')=='mobile-v2'
+          assert len(d.get('indices',{}))==8, 'Index overlay incomplete'
           assert sum(x['date']==d['commonDate'] and x['shares'] is not None for x in d['rows'])==14
           now=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date()
           assert (now-datetime.date.fromisoformat(d['commonDate'])).days<=10, 'Complete snapshot stale; retain old Pages'

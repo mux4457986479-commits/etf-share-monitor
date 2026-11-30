@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor,as_completed
 from datetime import datetime,timedelta,timezone
 import requests,json,time,sys,traceback,csv,os
 R=Path(__file__).resolve().parent;RAW=R/'raw';RAW.mkdir(exist_ok=True)
-TZ=timezone(timedelta(hours=8));NOW=datetime.now(TZ);END=NOW.strftime('%Y-%m-%d');START=(NOW-timedelta(days=100)).strftime('%Y-%m-%d')
+TZ=timezone(timedelta(hours=8));NOW=datetime.now(TZ);END=NOW.strftime('%Y-%m-%d');START=(NOW-timedelta(days=int(os.environ.get('ETF_LOOKBACK_DAYS','400')))).strftime('%Y-%m-%d')
 BASKET=[('510050','上证50ETF华夏','上证50'),('510300','沪深300ETF华泰柏瑞','沪深300'),('510310','沪深300ETF易方达','沪深300'),('510330','沪深300ETF华夏','沪深300'),('159922','中证500ETF嘉实','中证500'),('510500','中证500ETF南方','中证500'),('512500','中证500ETF华夏','中证500'),('159845','中证1000ETF华夏','中证1000'),('512100','中证1000ETF南方','中证1000'),('560010','中证1000ETF广发','中证1000'),('159915','创业板ETF易方达','创业板'),('159952','创业板ETF广发','创业板'),('588000','科创50ETF华夏','科创50'),('588080','科创50ETF易方达','科创50')]
 ERRORS=[]
 def get(url,p,name,ref,force=False):
@@ -16,13 +16,21 @@ def get(url,p,name,ref,force=False):
    if attempt:raise
    time.sleep(1)
 def sz(c,start=START,end=END):
+ begin=datetime.fromisoformat(start);finish=datetime.fromisoformat(end)
+ if (finish-begin).days>170:
+  result={}
+  while begin<=finish:
+   stop=min(begin+timedelta(days=169),finish)
+   result.update(sz(c,begin.strftime('%Y-%m-%d'),stop.strftime('%Y-%m-%d')))
+   begin=stop+timedelta(days=1)
+  return result
  out=[];page=1
  while True:
   j=get('https://www.szse.cn/api/report/ShowReport/data',{'SHOWTYPE':'JSON','CATALOGID':'scsj_fund_jjgm','TABKEY':'tab1','jjlb':'ETF','txtDm':c,'txtStart':start,'txtEnd':end,'PAGENO':page},f'sz_{c}_{start}_{end}_{page}','https://www.szse.cn/',force=end==END)
   block=j[0];a=block.get('data')or[];out.extend(a);total=int(block['metadata'].get('pagecount')or 1)
   if page>=total:break
   page+=1
-  if page>20:raise ValueError('SZ pagination limit')
+  if page>60:raise ValueError('SZ pagination limit')
  result={}
  for x in out:
   if x['fund_code'].strip()!=c:raise ValueError('SZ code mismatch')
@@ -46,6 +54,21 @@ def nav(c):
   if page>10:raise ValueError('NAV pagination limit')
  if not out:raise ValueError('empty NAV history '+c)
  return out
+def index_history():
+ codes=['sh000001','sz399006','sh000016','sh000300','sh000905','sh000852','sh000688','sh000680'];out={}
+ def fetch_index(code):
+  j=get('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',{'param':code+',day,,,640,qfq'},'index_'+code+'_'+END,'https://gu.qq.com/',force=True)
+  z=j.get('data',{}).get(code,{});a=z.get('day')or z.get('qfqday')or[]
+  values=[{'date':r[0],'close':float(r[2])}for r in a if START<=r[0]<=END]
+  if not values:raise ValueError('empty index '+code)
+  return code,values
+ with ThreadPoolExecutor(max_workers=4)as pool:
+  jobs={pool.submit(fetch_index,c):c for c in codes}
+  for future in as_completed(jobs):
+   try:c,a=future.result();out[c]=a
+   except Exception as ex:ERRORS.append({'kind':'index','key':jobs[future],'error':str(ex)[:180]})
+ return out
+
 def main():
  shares={};navs={};print('Reading SZ calendar',flush=True)
  shares['159915']=sz('159915');dates=sorted(shares['159915']);assert len(dates)>21
@@ -92,6 +115,8 @@ def main():
    change=delta(1);unit=nv.get('nav');row={'date':date,'code':c,'name':name,'group':group,'shares':value,'delta':change,'pct':change/pr*100 if change is not None and pr else None,'d5':delta(5),'d20':delta(20),'base_delta':value-year[c]if value is not None and year.get(c)is not None and not event else None,'year_ratio':value/year[c]*100 if value is not None and year.get(c)else None,'nav':unit,'aum':value*unit if value is not None and unit else None,'flow':change*unit if change is not None and unit and not event else None,'event':event};rows.append(row)
  complete=[dt for dt in dates if sum(x['date']==dt and x['shares']is not None for x in rows)==len(BASKET)]
  payload={'title':'宽基ETF份额监控','generated':datetime.now(TZ).isoformat(),'requestedEnd':END,'dates':dates,'commonDate':complete[-1]if complete else None,'latestDate':dates[-1],'yearBase':yd,'basket':[{'code':c,'name':n,'group':g}for c,n,g in BASKET],'rows':rows,'errors':ERRORS,'sources':[{'name':'上交所ETF基金规模（万份转亿份）','url':'https://query.sse.com.cn/commonQuery.do','parameters':'sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L; STAT_DATE=统计日期'},{'name':'深交所基金规模（万份转亿份）','url':'https://www.szse.cn/api/report/ShowReport/data','parameters':'CATALOGID=scsj_fund_jjgm; jjlb=ETF; txtDm=基金代码; txtStart/txtEnd=日期; PAGENO=分页'},{'name':'天天基金历史单位净值','url':'https://api.fund.eastmoney.com/f10/lsjz','parameters':'fundCode; FSRQ=净值日期; DWJZ=单位净值; 按TotalCount分页'}]}
+ payload['indices']=index_history();payload['uiVersion']='mobile-v2'
+ payload['sources'].append({'name':'腾讯指数历史日线','url':'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get','parameters':'日线收盘；仅叠加展示，不用于推断国家队成本'})
  assert len({(x['code'],x['date'])for x in rows})==len(rows)
  if not any(x['shares']is not None for x in rows):raise ValueError('no valid data; old dashboard retained')
  txt=json.dumps(payload,ensure_ascii=False,allow_nan=False);(R/'data.json.tmp').write_text(txt,encoding='utf-8');os.replace(R/'data.json.tmp',R/'data.json')
